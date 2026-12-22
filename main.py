@@ -1,4 +1,5 @@
 import os
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
@@ -45,6 +46,7 @@ logger = logging.getLogger("llm-server")
 async def lifespan(app: FastAPI):
     # Startup: Check Ollama connection
     logger.info("Initializing LLM Server...")
+    preload_task = None
     status = await ollama_client.check_health()
     if status["status"] == "connected":
         logger.info(f"Connected to Ollama at {settings.OLLAMA_BASE_URL}")
@@ -54,6 +56,8 @@ async def lifespan(app: FastAPI):
             logger.info(f"Available Ollama models ({len(model_names)}): {', '.join(model_names)}")
         except Exception as e:
             logger.warning(f"Could not list models: {e}")
+        # Load the default model in the background; the server starts right away
+        preload_task = asyncio.create_task(ollama_client.preload(settings.DEFAULT_MODEL))
     else:
         logger.warning(
             f"Ollama is not reachable at {settings.OLLAMA_BASE_URL}. "
@@ -64,6 +68,8 @@ async def lifespan(app: FastAPI):
 
     # Shutdown
     logger.info("Shutting down LLM Server...")
+    if preload_task:
+        preload_task.cancel()
     await ollama_client.close()
 
 app = FastAPI(

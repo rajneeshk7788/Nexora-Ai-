@@ -314,12 +314,14 @@ async function initServerState() {
 
     modelSelect.innerHTML = "";
     if (modelsList.length > 0) {
-      modelsList.forEach((m, idx) => {
-        const modelName = typeof m === "string" ? m : m.name;
+      const names = modelsList.map((m) => (typeof m === "string" ? m : m.name));
+      // Prefer the server's configured default model; otherwise the first one listed
+      const preferred = names.includes(health.default_model) ? health.default_model : names[0];
+      names.forEach((modelName) => {
         const opt = document.createElement("option");
         opt.value = modelName;
         opt.textContent = modelName;
-        if (idx === 0) opt.selected = true;
+        if (modelName === preferred) opt.selected = true;
         modelSelect.appendChild(opt);
       });
       if (activeModelName) activeModelName.textContent = modelSelect.value;

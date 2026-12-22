@@ -7,7 +7,7 @@ class ChatMessage(BaseModel):
     images: Optional[List[str]] = Field(None, description="List of base64-encoded images for multimodal models")
 
 class ChatRequest(BaseModel):
-    model: Optional[str] = Field(None, description="Ollama model name, e.g. 'interview-copilot:perfect'")
+    model: Optional[str] = Field(None, description="Ollama model name, e.g. 'interview-copilot:qwen7b'")
     messages: List[ChatMessage] = Field(..., description="The list of messages in the conversation")
     stream: bool = Field(False, description="Whether to stream the response as NDJSON or SSE")
     format: Optional[Union[str, Dict[str, Any]]] = Field(None, description="Optional format, e.g., 'json'")

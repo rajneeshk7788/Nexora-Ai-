@@ -105,9 +105,18 @@ class OllamaAsyncClient:
         except httpx.HTTPStatusError as e:
             raise OllamaClientError(f"Delete failed: {e.response.text}", status_code=e.response.status_code)
 
+    async def preload(self, model: str) -> None:
+        """Load a model into memory so the first question is answered quickly."""
+        try:
+            await self.generate({"model": model})
+            logger.info(f"Model ready: {model}")
+        except Exception as e:
+            logger.warning(f"Could not preload {model}: {e}")
+
     async def chat(self, payload: Dict[str, Any]) -> Dict[str, Any]:
         """Non-streaming chat."""
         payload["stream"] = False
+        payload.setdefault("keep_alive", settings.MODEL_KEEP_ALIVE)
         client = await self.get_client()
         try:
             resp = await client.post("/api/chat", json=payload)
@@ -121,6 +130,7 @@ class OllamaAsyncClient:
     async def chat_stream(self, payload: Dict[str, Any]) -> AsyncGenerator[Dict[str, Any], None]:
         """Streaming chat yielding NDJSON chunks."""
         payload["stream"] = True
+        payload.setdefault("keep_alive", settings.MODEL_KEEP_ALIVE)
         client = await self.get_client()
         try:
             async with client.stream("POST", "/api/chat", json=payload) as response:
@@ -139,6 +149,7 @@ class OllamaAsyncClient:
     async def generate(self, payload: Dict[str, Any]) -> Dict[str, Any]:
         """Non-streaming text generation."""
         payload["stream"] = False
+        payload.setdefault("keep_alive", settings.MODEL_KEEP_ALIVE)
         client = await self.get_client()
         try:
             resp = await client.post("/api/generate", json=payload)
@@ -152,6 +163,7 @@ class OllamaAsyncClient:
     async def generate_stream(self, payload: Dict[str, Any]) -> AsyncGenerator[Dict[str, Any], None]:
         """Streaming text generation."""
         payload["stream"] = True
+        payload.setdefault("keep_alive", settings.MODEL_KEEP_ALIVE)
         client = await self.get_client()
         try:
             async with client.stream("POST", "/api/generate", json=payload) as response:
