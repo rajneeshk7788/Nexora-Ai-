@@ -2,22 +2,42 @@ import json
 import logging
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
-from ..client import ollama_client, OllamaClientError
-from ..schemas.ollama import ChatRequest, GenerateRequest, EmbeddingRequest
-from ..config import settings
+try:
+    from ..client import ollama_client, OllamaClientError
+    from ..schemas.ollama import ChatRequest, GenerateRequest, EmbeddingRequest
+    from ..config import settings
+except (ImportError, ValueError):
+    from client import ollama_client, OllamaClientError
+    from schemas.ollama import ChatRequest, GenerateRequest, EmbeddingRequest
+    from config import settings
 
 logger = logging.getLogger("llm-server.chat")
 router = APIRouter(prefix="/api", tags=["Chat & Generation"])
+
+def _clean_image_data(img_str: str) -> str:
+    """Ensure image string is pure base64 without data URI prefix."""
+    if not isinstance(img_str, str):
+        return ""
+    if "," in img_str and img_str.strip().startswith("data:image/"):
+        return img_str.split(",", 1)[1].strip()
+    return img_str.strip()
 
 @router.post("/chat")
 async def chat_endpoint(req: ChatRequest, request: Request):
     """
     Multi-turn conversation chat endpoint.
     Supports both standard JSON and real-time Server-Sent Events (SSE) streaming.
+    Supports multimodal vision models with base64 image attachments.
     """
     model = req.model or settings.DEFAULT_MODEL
     payload = req.model_dump(exclude_none=True)
     payload["model"] = model
+
+    # Sanitize image payloads for Ollama
+    if "messages" in payload:
+        for msg in payload["messages"]:
+            if "images" in msg and isinstance(msg["images"], list):
+                msg["images"] = [_clean_image_data(img) for img in msg["images"] if img]
 
     if not req.stream:
         try:

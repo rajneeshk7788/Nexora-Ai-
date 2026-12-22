@@ -2,7 +2,10 @@ import json
 import logging
 from typing import AsyncGenerator, Dict, Any, List, Optional
 import httpx
-from .config import settings
+try:
+    from .config import settings
+except (ImportError, ValueError):
+    from config import settings
 
 logger = logging.getLogger("llm-server.client")
 
@@ -165,15 +168,36 @@ class OllamaAsyncClient:
             raise OllamaClientError(f"Generate stream error: {e.response.text}", status_code=e.response.status_code)
 
     async def embeddings(self, payload: Dict[str, Any]) -> Dict[str, Any]:
-        """Generate embeddings."""
+        """Generate embeddings.
+
+        Accepts either `input` (str or list) or legacy `prompt` (str). Uses the
+        modern /api/embed endpoint (which expects `input`) and falls back to the
+        legacy /api/embeddings endpoint (which expects a single `prompt`).
+        """
         client = await self.get_client()
+        text = payload.get("input")
+        if text is None:
+            text = payload.get("prompt")
+        base = {k: v for k, v in payload.items() if k not in ("input", "prompt")}
         try:
-            # Try new Ollama /api/embed first, fall back to /api/embeddings
-            resp = await client.post("/api/embed", json=payload)
-            if resp.status_code == 404:
-                resp = await client.post("/api/embeddings", json=payload)
-            resp.raise_for_status()
-            return resp.json()
+            resp = await client.post("/api/embed", json={**base, "input": text})
+            # A 404 can mean "model not found" (real error) or "endpoint missing"
+            # (old Ollama, body is "404 page not found"). Only fall back on the latter.
+            endpoint_missing = resp.status_code == 404 and "page not found" in resp.text.lower()
+            if not endpoint_missing:
+                resp.raise_for_status()
+                return resp.json()
+
+            # Legacy Ollama: endpoint missing; it only embeds one prompt per call
+            texts = text if isinstance(text, list) else [text]
+            vectors = []
+            for t in texts:
+                legacy = await client.post("/api/embeddings", json={**base, "prompt": t})
+                legacy.raise_for_status()
+                vectors.append(legacy.json().get("embedding", []))
+            if isinstance(text, list):
+                return {"model": payload.get("model"), "embeddings": vectors}
+            return {"model": payload.get("model"), "embedding": vectors[0], "embeddings": vectors}
         except httpx.ConnectError:
             raise OllamaClientError("Cannot reach Ollama.", status_code=503)
         except httpx.HTTPStatusError as e:

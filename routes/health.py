@@ -1,8 +1,12 @@
 import os
 import time
 from fastapi import APIRouter
-from ..client import ollama_client
-from ..config import settings
+try:
+    from ..client import ollama_client
+    from ..config import settings
+except (ImportError, ValueError):
+    from client import ollama_client
+    from config import settings
 
 router = APIRouter(tags=["Health"])
 

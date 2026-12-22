@@ -3,7 +3,7 @@ from pydantic import BaseModel, Field
 
 class ChatMessage(BaseModel):
     role: str = Field(..., description="Role of the message author: 'system', 'user', 'assistant'")
-    content: str = Field(..., description="The content of the message")
+    content: Optional[str] = Field("", description="The content of the message")
     images: Optional[List[str]] = Field(None, description="List of base64-encoded images for multimodal models")
 
 class ChatRequest(BaseModel):

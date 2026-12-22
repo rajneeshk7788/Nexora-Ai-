@@ -1,8 +1,12 @@
 import json
 import logging
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
-from ..client import ollama_client
-from ..config import settings
+try:
+    from ..client import ollama_client
+    from ..config import settings
+except (ImportError, ValueError):
+    from client import ollama_client
+    from config import settings
 
 logger = logging.getLogger("llm-server.ws")
 router = APIRouter(prefix="/ws", tags=["WebSocket"])
@@ -29,8 +33,17 @@ async def websocket_chat_endpoint(websocket: WebSocket):
 
             model = payload.get("model") or settings.DEFAULT_MODEL
             messages = payload.get("messages", [])
-            options = payload.get("options") or {}
-            
+            options = dict(payload.get("options") or {})
+            # Accept common sampling params at the top level too (explicit `options` wins)
+            for key, ollama_key in (
+                ("temperature", "temperature"),
+                ("top_p", "top_p"),
+                ("max_tokens", "num_predict"),
+                ("num_ctx", "num_ctx"),
+            ):
+                if payload.get(key) is not None:
+                    options.setdefault(ollama_key, payload[key])
+
             if not messages:
                 # Check for single prompt
                 prompt = payload.get("prompt")

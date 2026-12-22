@@ -4,7 +4,7 @@ from pydantic import BaseModel, Field
 
 class OpenAIMessage(BaseModel):
     role: str
-    content: str
+    content: Union[str, List[Dict[str, Any]]]
     name: Optional[str] = None
 
 class OpenAIChatRequest(BaseModel):

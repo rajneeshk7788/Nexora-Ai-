@@ -1,8 +1,12 @@
 import json
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import StreamingResponse
-from ..client import ollama_client, OllamaClientError
-from ..schemas.ollama import PullModelRequest
+try:
+    from ..client import ollama_client, OllamaClientError
+    from ..schemas.ollama import PullModelRequest
+except (ImportError, ValueError):
+    from client import ollama_client, OllamaClientError
+    from schemas.ollama import PullModelRequest
 
 router = APIRouter(prefix="/api/models", tags=["Models"])
 

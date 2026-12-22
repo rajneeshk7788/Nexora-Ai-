@@ -2,29 +2,65 @@ import time
 import uuid
 import json
 import logging
-from typing import List, Dict, Any
+from typing import List, Dict, Any, Optional, Union
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import StreamingResponse
 
-from ..client import ollama_client, OllamaClientError
-from ..schemas.openai import (
-    OpenAIChatRequest,
-    OpenAIChatResponse,
-    OpenAIChoice,
-    OpenAIChoiceMessage,
-    OpenAIUsage,
-    OpenAIStreamResponse,
-    OpenAIStreamChoice,
-    OpenAIDelta,
-    OpenAIModelList,
-    OpenAIModel,
-    OpenAIEmbeddingRequest,
-    OpenAIEmbeddingResponse,
-    OpenAIEmbeddingData
-)
+try:
+    from ..client import ollama_client, OllamaClientError
+    from ..schemas.openai import (
+        OpenAIChatRequest,
+        OpenAIChatResponse,
+        OpenAIChoice,
+        OpenAIChoiceMessage,
+        OpenAIUsage,
+        OpenAIStreamResponse,
+        OpenAIStreamChoice,
+        OpenAIDelta,
+        OpenAIModelList,
+        OpenAIModel,
+        OpenAIEmbeddingRequest,
+        OpenAIEmbeddingResponse,
+        OpenAIEmbeddingData
+    )
+except (ImportError, ValueError):
+    from client import ollama_client, OllamaClientError
+    from schemas.openai import (
+        OpenAIChatRequest,
+        OpenAIChatResponse,
+        OpenAIChoice,
+        OpenAIChoiceMessage,
+        OpenAIUsage,
+        OpenAIStreamResponse,
+        OpenAIStreamChoice,
+        OpenAIDelta,
+        OpenAIModelList,
+        OpenAIModel,
+        OpenAIEmbeddingRequest,
+        OpenAIEmbeddingResponse,
+        OpenAIEmbeddingData
+    )
 
 logger = logging.getLogger("llm-server.openai")
 router = APIRouter(prefix="/v1", tags=["OpenAI Compatible"])
+
+
+def _map_response_format(response_format: Optional[Dict[str, Any]]) -> Union[str, Dict[str, Any], None]:
+    """Translate OpenAI `response_format` to Ollama `format` ("json" or a JSON schema)."""
+    if not response_format:
+        return None
+    fmt_type = response_format.get("type")
+    if fmt_type == "json_object":
+        return "json"
+    if fmt_type == "json_schema":
+        schema = (response_format.get("json_schema") or {}).get("schema")
+        return schema or "json"
+    return None  # "text" or unknown: plain output
+
+
+def _map_finish_reason(done_reason: Optional[str]) -> str:
+    """Translate Ollama `done_reason` to OpenAI `finish_reason`."""
+    return "length" if done_reason == "length" else "stop"
 
 @router.get("/models", response_model=OpenAIModelList)
 async def list_openai_models():
@@ -65,14 +101,38 @@ async def chat_completions(req: OpenAIChatRequest):
     if req.frequency_penalty is not None:
         options["repeat_penalty"] = 1.0 + req.frequency_penalty
 
-    # Map messages
-    ollama_messages = [{"role": m.role, "content": m.content} for m in req.messages]
+    # Map messages (supports text and multimodal image_url)
+    ollama_messages = []
+    for m in req.messages:
+        msg_dict = {"role": m.role}
+        if isinstance(m.content, str):
+            msg_dict["content"] = m.content
+        elif isinstance(m.content, list):
+            text_parts = []
+            images = []
+            for part in m.content:
+                if isinstance(part, dict):
+                    if part.get("type") == "text":
+                        text_parts.append(part.get("text", ""))
+                    elif part.get("type") == "image_url":
+                        img_url = part.get("image_url", {}).get("url", "")
+                        if img_url:
+                            if "," in img_url and "base64" in img_url.split(",")[0]:
+                                images.append(img_url.split(",", 1)[1])
+                            else:
+                                images.append(img_url)
+            msg_dict["content"] = "\n".join(text_parts)
+            if images:
+                msg_dict["images"] = images
+        else:
+            msg_dict["content"] = str(m.content or "")
+        ollama_messages.append(msg_dict)
 
     payload = {
         "model": req.model,
         "messages": ollama_messages,
         "options": options if options else None,
-        "format": req.response_format.get("type") if req.response_format else None
+        "format": _map_response_format(req.response_format)
     }
     # Clean none keys
     payload = {k: v for k, v in payload.items() if v is not None}
@@ -95,7 +155,7 @@ async def chat_completions(req: OpenAIChatRequest):
                     OpenAIChoice(
                         index=0,
                         message=OpenAIChoiceMessage(role="assistant", content=message_content),
-                        finish_reason="stop"
+                        finish_reason=_map_finish_reason(result.get("done_reason"))
                     )
                 ],
                 usage=OpenAIUsage(
@@ -137,7 +197,7 @@ async def chat_completions(req: OpenAIChatRequest):
                         id=req_id,
                         model=req.model,
                         created=created_ts,
-                        choices=[OpenAIStreamChoice(index=0, delta=OpenAIDelta(), finish_reason="stop")]
+                        choices=[OpenAIStreamChoice(index=0, delta=OpenAIDelta(), finish_reason=_map_finish_reason(chunk.get("done_reason")))]
                     )
                     yield f"data: {end_chunk.model_dump_json()}\n\n"
                     break
@@ -162,21 +222,26 @@ async def chat_completions(req: OpenAIChatRequest):
 async def create_embeddings(req: OpenAIEmbeddingRequest):
     """OpenAI-compatible embedding endpoint."""
     inputs = [req.input] if isinstance(req.input, str) else req.input
-    data_list = []
-    total_tokens = 0
+    if not inputs:
+        raise HTTPException(status_code=400, detail="'input' must not be empty")
 
-    for idx, text in enumerate(inputs):
-        try:
-            res = await ollama_client.embeddings({"model": req.model, "prompt": text})
-            embedding_vector = res.get("embedding", []) or (res.get("embeddings", [[]])[0] if "embeddings" in res else [])
-            data_list.append(OpenAIEmbeddingData(
-                object="embedding",
-                index=idx,
-                embedding=embedding_vector
-            ))
-            total_tokens += res.get("prompt_eval_count", 0)
-        except OllamaClientError as e:
-            raise HTTPException(status_code=e.status_code, detail=str(e))
+    try:
+        res = await ollama_client.embeddings({"model": req.model, "input": inputs})
+    except OllamaClientError as e:
+        raise HTTPException(status_code=e.status_code, detail=str(e))
+
+    vectors = res.get("embeddings") or ([res["embedding"]] if res.get("embedding") else [])
+    if len(vectors) != len(inputs):
+        raise HTTPException(
+            status_code=502,
+            detail=f"Ollama returned {len(vectors)} embeddings for {len(inputs)} inputs"
+        )
+
+    data_list = [
+        OpenAIEmbeddingData(object="embedding", index=idx, embedding=vec)
+        for idx, vec in enumerate(vectors)
+    ]
+    total_tokens = res.get("prompt_eval_count", 0) or 0
 
     return OpenAIEmbeddingResponse(
         object="list",

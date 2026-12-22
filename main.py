@@ -6,15 +6,33 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
 
-from .config import settings
-from .client import ollama_client
-from .routes import (
-    health_router,
-    models_router,
-    chat_router,
-    openai_router,
-    ws_router
-)
+import sys
+
+# Ensure current directory is in sys.path
+_current_dir = os.path.dirname(os.path.abspath(__file__))
+if _current_dir not in sys.path:
+    sys.path.insert(0, _current_dir)
+
+try:
+    from .config import settings
+    from .client import ollama_client
+    from .routes import (
+        health_router,
+        models_router,
+        chat_router,
+        openai_router,
+        ws_router
+    )
+except (ImportError, ValueError):
+    from config import settings
+    from client import ollama_client
+    from routes import (
+        health_router,
+        models_router,
+        chat_router,
+        openai_router,
+        ws_router
+    )
 
 # Logging configuration
 logging.basicConfig(
@@ -59,7 +77,8 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins,
-    allow_credentials=True,
+    # Never send credentials to arbitrary origins: only allow them with an explicit allow-list
+    allow_credentials=settings.cors_origins != ["*"],
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -79,3 +98,7 @@ if os.path.exists(static_dir):
     @app.get("/", include_in_schema=False)
     async def serve_index():
         return FileResponse(os.path.join(static_dir, "index.html"))
+
+if __name__ == "__main__":
+    import uvicorn
+    uvicorn.run("main:app", host=settings.SERVER_HOST, port=settings.SERVER_PORT, reload=settings.SERVER_RELOAD)
